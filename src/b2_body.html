@@ -1,0 +1,111 @@
+<div id="app">
+
+<header>
+  <div class="brand">boot<b>/</b><i>lab</i></div>
+  <div class="tag">power button &rarr; login prompt, one instruction at a time</div>
+  <div class="spacer"></div>
+  <label class="sel">machine
+    <select id="profile"></select>
+  </label>
+  <button id="btn-help" title="What am I looking at?">?</button>
+</header>
+
+<div id="transport">
+  <div id="tbtns">
+    <button id="btn-rewind" title="Restart (Home)">&#8634;</button>
+    <button id="btn-back" title="Previous step (&larr;)">&#9664;</button>
+    <button id="btn-play" class="primary" title="Play / pause (Space)">&#9654;</button>
+    <button id="btn-fwd" title="Next step (&rarr;)">&#9654;&#124;</button>
+  </div>
+  <div id="clock">0.000<small> s</small></div>
+  <div id="scrub" title="Click or drag to scrub the boot"></div>
+  <div id="zoom">
+    <button data-z="0" class="on">boot</button>
+    <button data-z="1">all</button>
+    <button data-z="2">2&times;</button>
+    <button data-z="5">5&times;</button>
+    <button data-z="20">20&times;</button>
+  </div>
+  <div class="phasechips" id="phasechips"></div>
+  <span id="axishint" style="display:none"></span>
+</div>
+
+<main>
+  <!-- ============ left: the stage ============ -->
+  <section class="pane">
+    <div id="tabs">
+      <button data-v="timeline" class="on">Timeline</button>
+      <button data-v="memory">Memory map</button>
+      <button data-v="units">Unit graph</button>
+      <button data-v="procs">Processes</button>
+    </div>
+
+    <div id="stage">
+      <!-- timeline -->
+      <div class="view on" id="v-timeline">
+        <div id="tlwrap">
+          <div id="ruler"><div class="sp"></div><div class="track"></div></div>
+          <div id="phases"><div class="sp"></div><div class="track"></div></div>
+          <div id="tlinner"></div>
+        </div>
+      </div>
+
+      <!-- memory -->
+      <div class="view" id="v-memory">
+        <div id="memwrap">
+          <div id="memcol"></div>
+          <div id="memlegend"></div>
+        </div>
+      </div>
+
+      <!-- units -->
+      <div class="view" id="v-units">
+        <div id="unitwrap"></div>
+        <div id="unitgraph"></div>
+      </div>
+
+      <!-- processes -->
+      <div class="view" id="v-procs">
+        <div id="procwrap"></div>
+      </div>
+    </div>
+
+    <!-- log -->
+    <div id="logpane">
+      <div class="pane-head">
+        <span class="dot"></span> kernel &amp; journal stream
+        <div id="logfilt"></div>
+      </div>
+      <div id="log"></div>
+    </div>
+  </section>
+
+  <!-- ============ right: inspector + terminal ============ -->
+  <section class="pane">
+    <div id="insp">
+      <div class="pane-head"><span class="dot"></span> inspector <span id="insp-kind" style="margin-left:auto"></span></div>
+      <div id="inspbody"><div class="empty">Click any bar, memory region, unit or process to find out what it actually does.</div></div>
+    </div>
+    <div id="termpane">
+      <div class="pane-head"><span class="dot"></span> diagnostic shell <span style="margin-left:auto">try <code style="color:var(--accent)">help</code></span></div>
+      <div id="term"></div>
+      <div id="promptline">
+        <span class="ps1">root@thinkpad:~#</span>
+        <input id="cmd" autocomplete="off" spellcheck="false" placeholder="dmesg, systemd-analyze blame, efibootmgr -v, ps, cat /proc/iomem …">
+      </div>
+      <div class="chips" id="chips"></div>
+    </div>
+  </section>
+</main>
+
+<div id="scenbar">
+  <div id="scenmsg"></div>
+  <div class="acts">
+    <button id="scen-next" class="primary">Next &rarr;</button>
+    <button id="scen-exit">Exit tour</button>
+  </div>
+</div>
+
+<div id="scen"><span class="lbl">Guided tours</span></div>
+
+<div id="modal"><div id="modalbox"></div></div>

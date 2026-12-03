@@ -1,0 +1,16 @@
+{
+  "name": "boot-lab-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Test harness for boot/lab, the Linux boot process simulator",
+  "scripts": {
+    "test": "./run-all.sh",
+    "test:logic": "./run-logic.sh",
+    "test:dom": "./run-dom.sh",
+    "test:browser": "./run-browser.sh"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.0",
+    "playwright": "^1.49.0"
+  }
+}
