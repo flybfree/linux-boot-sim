@@ -29,8 +29,8 @@ ok(errors.length === 0, 'no script errors on load', errors.join('\n'));
 ok(html.length > 100000, 'index.html is the whole thing', html.length);
 
 section('chrome');
-ok(qa('#tabs button').length === 4, 'four tabs', qa('#tabs button').length);
-ok(qa('.view').length === 4, 'four views');
+ok(qa('#tabs button').length === 5, 'five tabs', qa('#tabs button').length);
+ok(qa('.view').length === 5, 'five views');
 ok(qa('#zoom button').length === 5, 'zoom presets', qa('#zoom button').length);
 ok(qa('#tbtns button').length === 4, 'transport buttons');
 ok(qa('#profile option').length === 8, 'eight machine profiles', qa('#profile option').length);
@@ -76,6 +76,53 @@ ok(qa('#unitwrap .row-crit').length > 2, 'critical chain highlighted', qa('#unit
 ok(qa('#procwrap .prow').length > 25, 'process rows', qa('#procwrap .prow').length);
 ok(qa('#procwrap .prow .tree').some(t => t.textContent.includes('└─')), 'process tree drawn');
 ok(qa('#procwrap .prow.k-kthread').length > 3, 'kernel threads shown separately', qa('#procwrap .prow.k-kthread').length);
+
+section('load chain');
+ok(q('#v-chain'), 'the chain view exists');
+ok(qa('#chainwrap .crow').length === E('S.B.loads.length'), 'one row per artifact',
+  qa('#chainwrap .crow').length + '/' + E('S.B.loads.length'));
+ok(qa('#chainwrap .crow')[0].children.length === 5, 'a row has five columns');
+ok(qa('#chainwrap .cphase').length >= 4, 'the rows are grouped by phase', qa('#chainwrap .cphase').length);
+ok(qa('#devrail .dcard').length === E('new Set(S.B.loads.map(r => r.dev)).size'),
+  'one card per medium this boot actually read', qa('#devrail .dcard').length);
+ok(q('#devrail .dsum').textContent.includes('verified'), 'the rail summarises what was verified');
+ok(q('#devrail .dsum').textContent.includes('media'), 'and where it came from');
+const ct = qa('#chainwrap .crow .ct').map(x => parseFloat(x.textContent));
+ok(ct.every((v, i) => !i || ct[i - 1] <= v), 'rows read in time order');
+ok(qa('#chainwrap .crow .cby .vyes').length >= 1, 'something in the chain really was verified');
+E('seek(0)');
+ok(qa('#chainwrap .crow.done').length === 0, 'nothing has been loaded at t=0');
+E('seek(S.B.total)');
+ok(qa('#chainwrap .crow.done').length === qa('#chainwrap .crow').length, 'everything is loaded at the end',
+  qa('#chainwrap .crow.done').length + '/' + qa('#chainwrap .crow').length);
+E('$("#devrail .dcard[data-dev=\\"esp\\"]").click()');
+ok(E('S.chainDev') === 'esp', 'clicking a medium filters the table');
+ok(qa('#chainwrap .crow.mute').length === E('S.B.loads.filter(r => r.dev !== "esp").length'),
+  'everything from other media dims', qa('#chainwrap .crow.mute').length);
+E('$("#devrail .dcard[data-dev=\\"esp\\"]").click()');
+ok(E('S.chainDev') === null && qa('#chainwrap .crow.mute').length === 0, 'clicking it again clears the filter');
+E('seek(S.B.total)');
+const crow = qa('#chainwrap .crow')[3];
+const crowName = crow.querySelector('.cart b').textContent;
+crow.click();
+ok(E('S.sel && S.sel.kind') === 'load', 'clicking a row selects that load');
+ok(q('#inspbody').textContent.includes('comes from'), 'the inspector says where it came from');
+ok(q('#inspbody').textContent.includes('lands at'), 'and where it landed');
+ok(q('#inspbody').textContent.includes('Loaded by'), 'and who loaded it');
+ok(q('#inspbody').textContent.includes(crowName), 'about the artifact the row named', crowName);
+ok(q('#inspbody pre'), 'and a command to prove it on a real machine');
+const evlink = q('#inspbody .seelink[data-ev]');
+ok(!!evlink, 'the row links back to the timeline');
+evlink.click();
+ok(E('S.view') === 'timeline' && q('#tabs button[data-v="timeline"]').classList.contains('on'),
+  'and following that link moves you there');
+E('S.key="legacy"; rebuild(); seek(S.B.total)');
+ok(!q('#devrail .dcard[data-dev="esp"]'), 'a BIOS boot offers no ESP to filter by');
+ok(!!q('#devrail .dcard[data-dev="mbr"]') && !!q('#devrail .dcard[data-dev="gap"]'),
+  'and offers the MBR and the post-MBR gap instead');
+E('S.key="luks"; rebuild(); seek(S.B.total)');
+ok(!!q('#devrail .dcard[data-dev="luks"]'), 'an encrypted boot offers the LUKS container');
+E('S.key="uefi"; rebuild(); seek(S.B.total)');
 
 section('playhead drives everything');
 E('seek(0)');
@@ -163,6 +210,20 @@ ok(run('nosuchcmd').includes('command not found'), 'unknown command');
 ok(run('systemctl bogus').includes('Unknown verb'), 'unknown verb');
 ok(run('cat /nope').includes('No such file'), 'missing file');
 ok(run('cryptsetup status').includes('LUKS') || run('cryptsetup status').includes('No LUKS'), 'cryptsetup');
+ok(run('chain').includes('ARTIFACT'), 'chain prints the table');
+ok(run('chain').includes('reset vector') || run('chain').includes('SPI flash'), 'chain names the media');
+ok(run('chain').includes('verified'), 'chain counts what was verified');
+ok(run('chain esp').includes('shim') || run('chain esp').includes('GRUB'), 'chain filters by medium');
+ok(run('chain nosuchmedia').includes('no artifacts'), 'chain rejects an unknown medium');
+ok(run('findmnt').includes('/boot/efi'), 'findmnt');
+ok(run('findmnt').includes('fstab'), 'findmnt explains where mounts come from');
+ok(run('findmnt -t vfat').includes('vfat'), 'findmnt -t filters by type');
+ok(run('findmnt -t nonsense').includes('no mount'), 'findmnt -t with no match says so');
+ok(run('cat /etc/fstab').includes('errors=remount-ro'), 'cat /etc/fstab');
+ok(run('file /boot/vmlinuz-6.11.0-14-generic').includes('bzImage'), 'file on the kernel');
+ok(run('file /sbin/init').includes('symbolic link'), 'file on /sbin/init');
+ok(run('file /nope').includes('No such file'), 'file on a missing path');
+ok(run('lsblk -f').includes('crypto_LUKS') || run('lsblk -f').includes('ext4'), 'lsblk -f shows the layering');
 
 section('terminal follows the playhead');
 E('seek(0); $("#term").innerHTML = ""');
@@ -212,6 +273,30 @@ section('tours');
   }
   E('endTour()');
   ok(!q('#scenbar').classList.contains('on'), 'ending a tour hides the bar');
+  const chainTour = E('TOURS.find(t=>t.id==="chain")');
+  ok(!!chainTour, 'the load-chain tour exists');
+  ok(chainTour && chainTour.steps.some(s => s.view === 'chain'), 'it opens the chain tab');
+  ok(chainTour && chainTour.steps.filter(s => s.load).length >= 6, 'and walks real rows',
+    chainTour && chainTour.steps.filter(s => s.load).length);
+  ok(chainTour && chainTour.steps.some(s => s.profile === 'legacy') &&
+     chainTour.steps.some(s => s.profile === 'secureboot'), 'it compares firmwares and Secure Boot');
+  // every load: step must select a row that exists in the profile it runs in
+  E('S.key="uefi"; rebuild()');
+  E('startTour("chain")');
+  const missing = [];
+  for (let i = 0; i < chainTour.steps.length; i++) {
+    const shown = E('S.step');                       // startTour already advanced
+    const st = chainTour.steps[shown];
+    if (st && st.load) {
+      const expr = '!!S.sel && S.sel.kind === "load" && S.B.loads.some(r => r.id === S.sel.id && r.evName === ' +
+        JSON.stringify(st.load) + ')';
+      if (!E(expr)) missing.push(st.load + '@' + E('S.key'));
+    }
+    E('tourStep()');
+  }
+  E('endTour()');
+  ok(missing.length === 0, 'every load step of the tour selects a row', missing.slice(0, 4).join('; '));
+  E('S.key="uefi"; rebuild(); seek(0)');
 }
 
 section('interaction');

@@ -2,7 +2,15 @@
    boot/lab — inspector, transport and interaction.
    ========================================================================== */
 
-function select(sel) { S.sel = sel; S.selKey = selState(); renderInspector(); paint(); }
+function select(sel) {
+  S.sel = sel; S.selKey = selState(); renderInspector(); paint();
+  // a selected load row may be far down the table (a tour selects one): bring
+  // it into view, but only for an explicit selection, never from paint().
+  if (sel && sel.kind === 'load') {
+    const el = $$('#chainwrap .crow').find(x => x.dataset.id === sel.id);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+  }
+}
 
 function renderInspector() {
   const box = $('#inspbody'), kind = $('#insp-kind');
@@ -101,6 +109,52 @@ function renderInspector() {
       '<h5>Look at it</h5><pre>$ ps -o pid,ppid,btime,comm -p ' + p.pid + '\n$ pstree -p ' + (p.ppid === null ? 1 : p.ppid) + '\n$ cat /proc/' + p.pid + '/status | head -6</pre>' +
       (p.kind === 'kthread' ? '<h5>Why the brackets</h5><p class="why">Anything in <code>[brackets]</code> in <code>ps</code> is a kernel thread: no user-space memory map, no executable file, and PID 2 <code>kthreadd</code> as its ancestor — not systemd. Blaming systemd for a kworker burning CPU is the most common misdiagnosis in this area.</p>' : '') +
       (p.pid === 1 ? '<h5>Why PID 1 is special</h5><p class="why">It cannot be killed, it reaps every orphan in the system, and if it exits the kernel panics ("Attempted to kill init"). That is a design constraint, not a systemd feature: it is why systemd is written to never exit and to treat every unit failure as recoverable.</p>' : '');
+    return;
+  }
+  if (S.sel.kind === 'load') {
+    const r = B.loads.find(x => x.id === S.sel.id);
+    if (!r) return;
+    const D = DEVICES[r.dev] || { n: r.dev, sub: '', c: 'var(--dim)' };
+    const p = PHASES.find(x => x.id === r.phase);
+    kind.innerHTML = '<span style="color:' + D.c + '">load · ' + esc(D.n) + '</span>';
+    const live = S.t >= r.t0 && S.t < r.t0 + r.dur;
+    const reg = r.mem ? B.mem.find(m => m.label === r.mem) : null;
+    const ev = B.events.find(x => x.id === r.evId);
+    box.innerHTML =
+      '<h3>' + esc(r.art) + '</h3>' +
+      '<div class="sub">' + esc(D.n) + ' · ' + (p ? p.n : r.phase) + '</div>' +
+      '<div class="kv"><span>at <b>' + (r.t0 / 1000).toFixed(3) + 's</b></span>' +
+        '<span>takes <b>' + fmt(r.dur) + '</b></span>' +
+        (r.size ? '<span>size <b>' + human(r.size) + '</b></span>' : '') +
+        '<span>' + (live ? '<b style="color:var(--ok)">loading now</b>'
+          : S.t >= r.t0 + r.dur ? 'complete' : '<b style="color:var(--dimmer)">not yet — scrub to ' + (r.t0 / 1000).toFixed(3) + 's</b>') + '</span></div>' +
+      '<div class="flow">' +
+        '<div class="fbox"><h6>comes from</h6><b>' + esc(D.n) + '</b><p>' + esc(r.loc) + '</p>' +
+          '<i>' + esc(D.sub) + '</i></div>' +
+        '<div class="farrow">&rarr;</div>' +
+        '<div class="fbox"><h6>lands at</h6><b class="dst">' + esc(r.dst) + '</b><p>' + esc(r.fmt) +
+          (r.size ? ' · ' + human(r.size) : '') + '</p>' +
+          (reg ? '<span class="seelink" data-mem="' + esc(reg.from + '-' + reg.label) + '">→ show it in the memory map</span>' : '') +
+          '</div>' +
+      '</div>' +
+      '<h5>Loaded by</h5><p><code>' + esc(r.by) + '</code></p>' +
+      '<h5>Verified by</h5><p class="' + (UNVERIFIED.test(r.verify || 'nothing') ? 'vno' : 'vyes') + '">' +
+        esc(r.verify) + '</p>' +
+      '<p class="why">' + md(r.note) + '</p>' +
+      (r.cmd ? '<h5>Prove it on a real machine</h5><pre>' + esc(r.cmd) + '</pre>' : '') +
+      (ev ? '<h5>What happens at this moment</h5><p>' + md(ev.what) + '</p>' +
+            (ev.why ? '<h5>Why it matters</h5><p class="why">' + md(ev.why) + '</p>' : '') +
+            '<span class="seelink" data-ev="' + ev.id + '">→ ' + esc(ev.name) + ' on the timeline</span>' : '');
+    box.querySelectorAll('.seelink[data-mem]').forEach(a => a.onclick = () => {
+      $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.v === 'memory'));
+      S.view = 'memory'; $$('.view').forEach(v => v.classList.toggle('on', v.id === 'v-memory'));
+      select({ kind: 'mem', id: a.dataset.mem });
+    });
+    box.querySelectorAll('.seelink[data-ev]').forEach(a => a.onclick = () => {
+      $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.v === 'timeline'));
+      S.view = 'timeline'; $$('.view').forEach(v => v.classList.toggle('on', v.id === 'v-timeline'));
+      select({ kind: 'event', id: a.dataset.ev });
+    });
     return;
   }
 }

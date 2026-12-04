@@ -24,6 +24,26 @@ const TOURS = [
     { t: S => S.B.total, view: 'timeline', cmd: 'uptime', msg: '<code>uptime</code> counts from the kernel clock too, so it quietly omits the firmware and loader time as well. Anyone quoting an <code>uptime</code>-based boot measurement is missing a third of it.' },
   ]},
 
+  { id: 'chain', name: 'What is loaded from where', steps: [
+    { t: S => S.B.total, view: 'chain', msg: 'The timeline answers <em>when</em>. This answers the question people actually ask: <b>where did each thing come from?</b> Every row is one artifact moving from a piece of media into memory — the chip or partition it came out of, its format and size, the address or path it lands at, <b>who</b> performed the load, and how it was verified. Nothing here is a separate story: each row is an event on the timeline, and scrubbing lights them up in the same order.' },
+    { t: S => S.B.total, view: 'chain', msg: 'The chips across the top are the media this boot actually read from — derived from the rows, so a BIOS profile never offers you an ESP and an encrypted profile always offers the LUKS container. <b>Click one to isolate it.</b> On the right: how many bytes came off what, and how many loads were cryptographically verified.' },
+    { t: 0, view: 'chain', load: 'Power good & CPU reset', msg: 'Start at the only thing in this chain nobody can configure: the CPU fetches 16 bytes from the <b>reset vector at <code>0xFFFFFFF0</code></b> because the silicon says so. There is no RAM yet, no filesystem, no concept of a file — so the first code is <em>executed in place out of the flash chip</em>. That address is the trust root, and it is the reason a firmware image written to that flash owns the machine.' },
+    { t: 1120, view: 'chain', load: 'ACPI table build', msg: 'Read the <code>verified</code> column on this one: <b>nothing</b>. The tables the kernel relies on to learn how many CPUs exist, what the IOMMU groups are, and where the power buttons live are <em>fabricated at boot by the vendor’s firmware</em> and believed absolutely. When Linux miscounts cores, <code>acpidump</code> is how you read the document that lied.' },
+    { t: 1780, view: 'chain', load: 'LoadImage + StartImage', msg: 'The ESP is FAT32 for one reason: it is the only filesystem every UEFI implementation can read. That is not a preference or a legacy accident — it is why <code>/boot/efi</code> exists and why you can never make it ext4. Note also that this row’s loader is <code>fw</code>: the firmware is still doing the loading, and it is still in charge of the hardware.' },
+    { t: 0, view: 'chain', profile: 'legacy', msg: 'Same machine, legacy BIOS. Watch the first two rows change completely — this is where the two paths genuinely diverge.' },
+    { t: 1600, view: 'chain', profile: 'legacy', load: 'INT 19h — load the MBR', msg: '512 bytes, of which 446 are code, read by a firmware that validates nothing but a two-byte magic number. Every strange thing about legacy bootloading follows from that constraint. Disk access itself comes from a 16-bit <b>option ROM</b> the card vendor shipped, executed because two bytes matched.' },
+    { t: 1750, view: 'chain', profile: 'legacy', load: 'core.img (stage 1.5)', msg: 'Two 446-byte stubs that can each only load the next is why legacy bootloading looks baroque. <code>core.img</code> is the escape hatch: it hides in the <b>post-MBR gap</b>, LBA 1–2047, and carries an ext4 driver — so from here GRUB reads <code>/boot</code> by <em>filename</em> instead of by baked-in sector number.' },
+    { t: 2100, view: 'chain', load: 'Read grub.cfg + modules', msg: 'GRUB reads ext4 with its <em>own</em> driver, because the firmware cannot. And the file that decides your kernel command line is plain <b>unsigned, world-readable text</b> — which is exactly why <code>GRUB_PASSWORD</code> and Secure Boot are two different defences against two different attackers.' },
+    { t: 2300, view: 'chain', load: 'Load vmlinuz into memory', msg: 'The addresses are an ABI frozen in the 1990s: setup at <code>0x90000</code>, compressed kernel at <code>0x100000</code>, because that is where a 1995 PC could put a big image while leaving the first megabyte for BIOS data. Every modern bootloader still obeys it. Click the row and the inspector links straight to those regions in the memory map.' },
+    { t: 2400, view: 'chain', load: 'Load initrd', msg: '34 MiB of userspace loaded <b>before the kernel can read a disk</b> — because the kernel cannot read the disk without drivers, and cannot read the drivers off the disk. The initramfs is not bloat; it is the only way out of that cycle. Compare the <code>verified</code> column with the row above: the kernel is signed, the initramfs is not.' },
+    { t: 3400, view: 'chain', load: 'Load storage + input modules', msg: 'The drivers that make the disk readable are themselves read <b>out of RAM</b>, because the disk is not yet readable. Look at what is in the list: <code>usbhid.ko</code>. Without it you cannot type a passphrase — the most common reason a hand-built initramfs cannot unlock a disk.' },
+    { t: 0, view: 'chain', profile: 'secureboot', msg: 'Now the same chain with Secure Boot on, where the <code>verified</code> column starts to say something.' },
+    { t: 1740, view: 'chain', load: 'Secure Boot: verify shim', msg: 'The distro cannot get its own key into every machine, so it pays Microsoft to sign one small program — <b>shim</b> — and shim carries the distro’s key. That indirection is the whole reason Secure Boot works on Linux, and the whole reason “Forbidden Signature” happens when a <code>dbx</code> revocation hits shim.' },
+    { t: 2050, view: 'chain', load: 'GRUB verifies kernel + initrd', msg: 'A kernel is an <b>ELF binary carrying a PE/COFF signature</b> — two formats in one file, because the verifier is firmware. And note what is absent: the initramfs is not signed, so anything that can write <code>/boot</code> can still own the machine.' },
+    { t: S => S.B.total, view: 'chain', cmd: 'chain', msg: 'The same table in the shell, filtered to what has happened by the playhead. <code>chain esp</code> narrows it to one piece of media; <code>chain -a</code> ignores the playhead. The footer counts how many loads were actually verified — and for most of a boot, the honest answer is a small number.' },
+    { t: S => S.B.total, view: 'chain', msg: 'Follow the <code>loaded by</code> column from top to bottom and you have the whole machine: firmware out of flash → shim → GRUB → kernel → <code>/init</code> → systemd → getty → your compositor. Each row’s loader was itself delivered by a row above it — which is the property that makes this chain checkable, and the property that breaks the moment someone drops a file into <code>/etc/systemd/system</code>.' },
+  ]},
+
   { id: 'uefi', name: 'UEFI vs legacy BIOS', steps: [
     { t: 1000, view: 'timeline', msg: 'This is the UEFI path: PI phases (SEC → PEI → DXE → BDS), a real dispatcher with a handle database, PE/COFF images, and a bootloader that is just an EFI application reading a filesystem.' },
     { t: 1700, view: 'timeline', ev: 'LoadImage + StartImage', msg: 'The firmware loads GRUB as an ordinary EFI application and calls its entry point with <code>(ImageHandle, SystemTable)</code>. From here on the firmware is a <em>library the bootloader calls into</em> — and it is still in charge of the hardware.' },
@@ -103,6 +123,7 @@ function tourStep() {
   pause();
   seek(typeof st.t === 'function' ? st.t(S) : st.t);
   if (st.ev) { const e = S.B.events.find(x => x.name === st.ev); if (e) select({ kind: 'event', id: e.id }); }
+  if (st.load) { const r = S.B.loads.find(x => x.evName === st.load); if (r) select({ kind: 'load', id: r.id }); }
   if (st.mem) select({ kind: 'mem', id: st.mem });
   if (st.cmd) { $('#term').innerHTML = ''; runLine(st.cmd); }
   $('#scenmsg').innerHTML = '<b>' + esc(S.scen.name) + ' · ' + (S.step + 1) + '/' + S.scen.steps.length + '</b> — ' + st.msg;
@@ -125,9 +146,10 @@ and <code>systemd-analyze</code> can never disagree with each other.</p>
   <li>The shell on the right reads the model <em>at the current playhead</em>, so <code>ps</code> at 4 s and at 6 s genuinely differ</li>
 </ul>
 
-<h3>The four tabs</h3>
+<h3>The five tabs</h3>
 <ul>
   <li><b>Timeline</b> — one row per subsystem. A row is a single resource, so two bars on one row never overlap; anything that really runs in parallel got its own row.</li>
+  <li><b>Load chain</b> — every artifact this boot read, and where it came from: the flash chip, partition, filesystem or path, the format and size, where it landed, who loaded it, and whether anything checked it. Click a media chip to isolate it; click a row to see the same event on the timeline.</li>
   <li><b>Memory map</b> — physical memory as a function of time. Regions appear and disappear as firmware, GRUB, the decompressor and <code>switch_root</code> hand memory back and forth.</li>
   <li><b>Unit graph</b> — the systemd dependency DAG, with the critical chain highlighted.</li>
   <li><b>Processes</b> — the tree as it grows, kernel threads under PID 2, everything else under PID 1.</li>
@@ -135,14 +157,15 @@ and <code>systemd-analyze</code> can never disagree with each other.</p>
 
 <h3>Start with a tour</h3>
 <p>The buttons along the bottom each take you through one idea properly: why <code>dmesg</code> understates boot time,
-what Secure Boot actually verifies, why the initramfs is not optional, where an encrypted boot spends its time,
-and what a 90-second hang looks like from the inside.</p>
+what gets loaded from where and who verifies it, what Secure Boot actually verifies, why the initramfs is not
+optional, where an encrypted boot spends its time, and what a 90-second hang looks like from the inside.</p>
 
 <h3>What is simplified</h3>
 <ul>
   <li>Timings are one representative NVMe laptop (DDR5, 8 cores). Real numbers vary by an order of magnitude.</li>
   <li>Event granularity is chosen for teaching, not for fidelity — a real <code>do_initcalls()</code> is thousands of probes.</li>
   <li>Addresses are the real x86 boot-protocol ABI. Sizes are rounded.</li>
+  <li>The load chain names one plausible source per artifact. Real machines differ: core.img may live in a BIOS boot partition rather than the post-MBR gap, microcode may come from the initramfs rather than the flash, and a GPT disk has no MBR bootstrap at all.</li>
   <li>One machine, one distro, systemd only. No Upstart/SysVinit, no kexec, no ucode early-load path.</li>
 </ul>
 <p style="color:var(--dim);margin-top:16px">Press <kbd>Esc</kbd> to close.</p>`;
@@ -182,9 +205,9 @@ function init() {
       if (hit && w) cmd.value = cmd.value.replace(/(\S+)$/, hit);
     }
   });
-  const chips = ['dmesg', 'systemd-analyze time', 'systemd-analyze blame', 'systemd-analyze critical-chain',
+  const chips = ['chain', 'dmesg', 'systemd-analyze time', 'systemd-analyze blame', 'systemd-analyze critical-chain',
                  'systemctl list-units', 'systemctl list-jobs', 'efibootmgr -v', 'lsinitrd',
-                 'cat /proc/cmdline', 'cat /proc/iomem', 'lsblk', 'cryptsetup status', 'ps', 'pstree', 'uptime'];
+                 'cat /proc/cmdline', 'cat /etc/fstab', 'findmnt', 'lsblk -f', 'cryptsetup status', 'ps', 'pstree', 'uptime'];
   for (const c of chips) {
     const b = document.createElement('span');
     b.className = 'chip'; b.textContent = c;

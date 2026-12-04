@@ -41,13 +41,18 @@ CMDS.help = () => {
     ['systemctl list-units', 'units started so far'],
     ['systemctl status &lt;unit&gt;', 'one unit, with its real dependencies'],
     ['systemctl list-jobs', 'what is blocking the boot right now'],
+    ['chain', 'what is loaded from where — the whole provenance table'],
+    ['chain esp', 'only the artifacts from one piece of media'],
     ['efibootmgr -v', 'the NVRAM boot entries (UEFI only)'],
     ['mokutil --sb-state', 'is Secure Boot on?'],
     ['lsinitrd', 'what is inside the initramfs'],
     ['cat /proc/cmdline', 'the kernel command line GRUB built'],
     ['cat /proc/iomem', 'the physical address map'],
     ['lsmem', 'memory blocks the kernel accepted'],
-    ['lsblk / blkid', 'block devices and their UUIDs'],
+    ['lsblk -f / blkid', 'block devices, their layering, and their UUIDs'],
+    ['findmnt', 'the mount table as it exists at the playhead'],
+    ['cat /etc/fstab', 'the file that becomes .mount units at every boot'],
+    ['file <path>', 'what format an artifact is — and who loaded it'],
     ['cryptsetup status', 'dm-crypt state (encrypted profile)'],
     ['udevadm info', 'what udev learned about a device'],
     ['ps / pstree', 'the process tree as it grows'],
@@ -58,6 +63,50 @@ CMDS.help = () => {
 };
 
 CMDS.clear = () => { $('#term').innerHTML = ''; };
+
+/* ---------------- chain: the provenance table ---------------- */
+CMDS.chain = args => {
+  const B = S.B;
+  const all = args.includes('-a') || args.includes('--all');
+  const filt = args.find(a => !a.startsWith('-'));
+  let rows = B.loads;
+  if (!all) rows = rows.filter(r => r.t0 <= S.t);
+  if (filt) {
+    const hit = rows.filter(r => r.dev === filt ||
+      (DEVICES[r.dev] && DEVICES[r.dev].n.toLowerCase().includes(filt.toLowerCase())));
+    if (!hit.length) {
+      out('no artifacts from “' + esc(filt) + '”' + (all ? '' : ' by ' + (S.t / 1000).toFixed(3) + 's'), 'c-err');
+      out('<span class="c-dim">media here: ' + [...new Set(B.loads.map(r => r.dev))].join(', ') +
+          ' — try <code>chain esp</code></span>', 'c-dim');
+      return;
+    }
+    rows = hit;
+  }
+  if (!rows.length) {
+    out('(nothing has been loaded yet — press Space, or use <code>chain -a</code>)', 'c-dim'); return;
+  }
+  const W = [7, 19, 32, 27, 10];
+  const head = ['T', 'FROM', 'ARTIFACT', 'LANDS AT', 'BY', 'VERIFIED'];
+  out(head.map((h, i) => '<span class="c-hdr">' + esc(h.padEnd(W[i] || 0)) + '</span>').join(''));
+  for (const r of rows) {
+    const D = DEVICES[r.dev] || { n: r.dev };
+    const bad = UNVERIFIED.test(r.verify || 'nothing');
+    out('<span class="c-dim">' + (r.t0 / 1000).toFixed(3).padEnd(W[0]) + '</span>' +
+        esc(D.n.padEnd(W[1])).slice(0, W[1]) +
+        esc(r.art.padEnd(W[2])).slice(0, W[2]) +
+        esc(r.dst.padEnd(W[3])).slice(0, W[3]) +
+        esc(r.by.padEnd(W[4])).slice(0, W[4]) +
+        '<span class="' + (bad ? 'c-warn' : 'c-ok') + '">' + esc(r.verify) + '</span>');
+  }
+  const bytes = rows.reduce((s, r) => s + (r.size || 0), 0);
+  const checked = rows.filter(r => !UNVERIFIED.test(r.verify || 'nothing')).length;
+  out('<span class="c-dim"># ' + rows.length + ' artifacts, ' + human(bytes) + ' read from ' +
+      new Set(rows.map(r => r.dev)).size + ' media. ' + checked + ' of ' + rows.length +
+      ' were cryptographically verified.</span>', 'c-dim');
+  if (!checked) out('<span class="c-dim"># which is the honest answer for most of this boot: the chain of</span>', 'c-dim');
+  if (!checked) out('<span class="c-dim"># trust ends wherever the last signature is, and everything after it</span>', 'c-dim');
+  if (!checked) out('<span class="c-dim"># is trusted because it is on a disk only root can write.</span>', 'c-dim');
+};
 
 /* ---------------- dmesg: the clock lesson ---------------- */
 CMDS.dmesg = args => {
@@ -276,6 +325,23 @@ CMDS.cat = (args, rest) => {
     out('<span class="c-dim"># add systemd.unit=rescue.target or init=/bin/sh to rescue almost anything.</span>', 'c-dim');
     return;
   }
+  if (f === 'etc/fstab') {
+    out('# /etc/fstab: static file system information.');
+    out('# <file system>                <mount>      <type>  <options>                  <dump> <pass>');
+    out((P.root === 'luks' ? '/dev/mapper/vg0-root' : P.root === 'nfs' ? '/dev/sda2' : 'UUID=3f2a1c8e-9b47-4a1e-8f2d-0c5b7e9a1d43')
+        .padEnd(34) + '/'.padEnd(13) + 'ext4'.padEnd(8) + 'errors=remount-ro'.padEnd(27) + '0 1');
+    out('UUID=9c1f2e3a-1111-2222-3333-444455556666'.padEnd(34) + '/boot'.padEnd(13) + 'ext4'.padEnd(8) + 'defaults'.padEnd(27) + '0 2');
+    out('UUID=1B2F-0A4C'.padEnd(34) + '/boot/efi'.padEnd(13) + 'vfat'.padEnd(8) + 'umask=0077'.padEnd(27) + '0 1');
+    out('UUID=7d41a2b3-4c5d-6e7f-8091-a2b3c4d5e6f7'.padEnd(34) + '/home'.padEnd(13) + 'ext4'.padEnd(8) + 'noatime,compress=zstd'.padEnd(27) + '0 2');
+    if (P.fail === 'emergency')
+      out('<span class="c-err">' + 'UUID=deadbeef-0000-0000-0000-000000000000'.padEnd(34) +
+          '/mnt/usb'.padEnd(13) + 'ext4'.padEnd(8) + 'defaults'.padEnd(27) + '0 2</span>');
+    out('<span class="c-dim"># the kernel never reads this file. systemd-fstab-generator turns each line</span>', 'c-dim');
+    out('<span class="c-dim"># into a .mount unit in /run/systemd/generator at every boot, so a bad line</span>', 'c-dim');
+    out('<span class="c-dim"># is a job with a timeout, not a panic. The fix for the red line above:</span>', 'c-dim');
+    out('<span class="c-dim">#   nofail,x-systemd.device-timeout=5s   on anything removable.</span>', 'c-dim');
+    return;
+  }
   if (f === 'proc/iomem') {
     for (const r of [...S.B.mem].sort((a, b) => a.from - b.from))
       if (r.since <= S.t) out(r.from.toString(16).padStart(8, '0') + '-' + r.to.toString(16).padStart(8, '0') +
@@ -289,7 +355,7 @@ CMDS.cat = (args, rest) => {
     return;
   }
   if (f === 'sys/firmware/efi/efivars') { out('No such file or directory', 'c-err'); return; }
-  out('cat: /' + esc(f) + ': No such file or directory — try /proc/cmdline, /proc/iomem, /proc/mdstat', 'c-err');
+  out('cat: /' + esc(f) + ': No such file or directory — try /proc/cmdline, /proc/iomem, /etc/fstab, /proc/mdstat', 'c-err');
 };
 
 CMDS.lsmem = () => {
@@ -302,8 +368,9 @@ CMDS.lsmem = () => {
   out('<span class="c-dim"># in the zero page at 0x10000 was wrong. Check: dmesg | grep -i e820</span>', 'c-dim');
 };
 
-CMDS.lsblk = () => {
+CMDS.lsblk = args => {
   const P = S.B.profile;
+  if (args.includes('-f')) { lsblkF(P); return; }
   out('NAME              MAJ:MIN   RM  SIZE  TYPE  MOUNTPOINTS');
   if (P.root === 'nfs') {
     out('sda                8:0     0   20G  disk  /');
@@ -331,6 +398,125 @@ CMDS.blkid = () => {
   ]);
   out('<span class="c-dim"># root=UUID=… is resolved by udev creating /dev/disk/by-uuid/3f2a…</span>', 'c-dim');
   out('<span class="c-dim"># Never use root=/dev/sda3: names are assigned in probe order, not stable.</span>', 'c-dim');
+};
+
+/* lsblk -f: the layering view. Each row reads the row above it, which is the
+   thing `lsblk` without -f hides and the thing the Load chain tab names. */
+function lsblkF(P) {
+  out('NAME             FSTYPE        UUID                        MOUNTPOINTS');
+  if (P.root === 'nfs') {
+    out('sda              ext4          7d41…                     /');
+    out('└─sda2           ext4          2f9c…                     /');
+    out('<span class="c-dim"># TRAN=iscsi — every read here is a TCP round trip to 192.168.3.1:3260.</span>', 'c-dim');
+    return;
+  }
+  out('nvme0n1');
+  out('├─nvme0n1p1      vfat          1B2F-0A4C                   /boot/efi');
+  out('├─nvme0n1p2      ext4          9c1f2e3a-1111-2222-3333-444455556666 /boot');
+  if (P.root === 'luks') {
+    out('└─nvme0n1p3      crypto_LUKS   ab12cd34-56ef-78ab-9cde    ');
+    out('  └─cryptroot    LVM2_member   K8f2d9-…                    ');
+    out('    └─vg0-root   ext4          3f2a1c8e-9b47-4a1e-8f2d-0c5b7e9a1d43 /');
+    out('<span class="c-dim"># four layers, each one read by the layer above it: LUKS2 header → LVM</span>', 'c-dim');
+    out('<span class="c-dim"># metadata → ext4 superblock at byte 1024. `chain luks` shows who read each.</span>', 'c-dim');
+  } else {
+    out('└─nvme0n1p3      ext4          3f2a1c8e-9b47-4a1e-8f2d-0c5b7e9a1d43 /');
+    out('<span class="c-dim"># the ESP is vfat because it is the only filesystem firmware can read —</span>', 'c-dim');
+    out('<span class="c-dim"># /boot is ext4 because only GRUB, not firmware, reads it.</span>', 'c-dim');
+  }
+}
+
+/* findmnt — the mount table as it exists at the playhead. Mounts appear only
+   once the event that performed them has started, so scrubbing to 3 s shows
+   the initramfs’s four API filesystems and nothing else. */
+CMDS.findmnt = (args, rest) => {
+  const P = S.B.profile;
+  const at = name => { const e = S.B.events.find(x => x.name === name); return e && S.t >= e.t0 ? e.t0 : null; };
+  const rows = [];
+  const add = (since, tgt, src, fst, opts) => { if (since != null) rows.push([tgt, src, fst, opts]); };
+  const iInit = P.root === 'nfs' ? '/init runs (dracut, net root)' : '/init runs (dracut/mkinitcpio)';
+  const ti = at(iInit), ts = at('sysinit.target — the API filesystems');
+  add(ti, '/proc', 'proc', 'proc', 'rw,nosuid,nodev,noexec,relatime');
+  add(ti, '/sys', 'sysfs', 'sysfs', 'rw,nosuid,nodev,noexec,relatime');
+  add(ti, '/dev', 'devtmpfs', 'devtmpfs', 'rw,relatime,size=…');
+  add(ti, '/run', 'tmpfs', 'tmpfs', 'rw,nosuid,nodev,mode=755');
+  add(ts, '/sys/fs/cgroup', 'cgroup2', 'cgroup2', 'rw,nosuid,nodev,noexec,relatime,nsdelegate');
+  if (P.root === 'luks') {
+    add(at('Open the LUKS container'), '/(encrypted)', '/dev/mapper/cryptroot', 'dm-crypt', 'aes-xts-plain64, keyring');
+    add(at('Assemble RAID / activate LVM'), '/(lvm)', '/dev/vg0/root', 'dm-linear', 'device-mapper');
+  }
+  const tRoot = at('Mount the real root') ?? at('Mount the network root');
+  add(tRoot, '/mnt/sysroot', P.root === 'luks' ? '/dev/mapper/cryptroot'
+      : P.root === 'nfs' ? '/dev/sda2' : '/dev/nvme0n1p3', 'ext4', 'ro,relatime,errors=remount-ro');
+  const tSw = at('switch_root — hand over to the real init') ?? at('systemd PID 1 starts');
+  add(tSw, '/', P.root === 'luks' ? '/dev/mapper/vg0-root' : P.root === 'nfs' ? '/dev/sda2' : '/dev/nvme0n1p3',
+      'ext4', 'rw,relatime,errors=remount-ro');
+  const tf = at('Mount /etc/fstab filesystems');
+  add(tf, '/boot', '/dev/nvme0n1p2', 'ext4', 'rw,relatime');
+  add(tf, '/boot/efi', '/dev/nvme0n1p1', 'vfat', 'rw,relatime,fmask=0077,dmask=0077,codepage=437');
+  add(tf, '/home', '/dev/nvme0n1p4', 'ext4', 'rw,relatime,compress=zstd');
+  if (P.fail === 'emergency' && tf != null)
+    rows.push(['/mnt/usb', 'UUID=deadbeef-…', 'ext4', '— not mounted: waiting for device']);
+
+  const tf2 = args.indexOf('-t');
+  let show = rows;
+  if (tf2 >= 0 && args[tf2 + 1]) {
+    const want = args[tf2 + 1].split(',');
+    show = rows.filter(r => want.includes(r[2]));
+  }
+  if (!show.length) {
+    out(rows.length ? '(no mount of that type exists yet at ' + (S.t / 1000).toFixed(3) + 's)'
+                    : '(nothing is mounted yet — the kernel mounts no filesystems itself; /init does)', 'c-dim');
+    return;
+  }
+  out('<span class="c-hdr">' + 'TARGET'.padEnd(15) + 'SOURCE'.padEnd(25) + 'FSTYPE'.padEnd(10) + 'OPTIONS</span>');
+  for (const [t, s, f, o] of show)
+    out(esc(t.padEnd(15)) + esc(s.padEnd(25)) + esc(f.padEnd(10)) +
+        '<span class="' + (/not mounted/.test(o) ? 'c-err' : 'c-dim') + '">' + esc(o) + '</span>');
+  out('<span class="c-dim"># none of these are in the kernel: /etc/fstab is turned into .mount units by</span>', 'c-dim');
+  out('<span class="c-dim"># systemd-fstab-generator at every boot. One dead UUID becomes a job with a</span>', 'c-dim');
+  out('<span class="c-dim"># 90 s timeout — see the "90-second hang" tour.</span>', 'c-dim');
+};
+
+/* file — the format column of the Load chain, from the other side. */
+const FILE_ANSWERS = {
+  '/boot/vmlinuz-6.11.0-14-generic': P => 'Linux kernel x86 boot image (bzImage), setup at 0x90000, handover at 0x100000, RAMDISK: 0x37e00000-0x39ff0000' +
+    (P.sb ? '\n# it also carries a PE/COFF Authenticode signature — an ELF and a PE in one file, because the verifier is firmware' : ''),
+  '/boot/initrd.img-6.11.0-14-generic': () => 'Zstandard compressed data (v0.8+), containing an ASCII cpio archive (SVR4 with no CRC)' +
+    '\n# not signed: whatever can write /boot can own this machine, Secure Boot or not',
+  '/boot/grub/grub.cfg': () => 'UTF-8 Unicode text' +
+    '\n# unsigned and world-readable — which is why a GRUB password and Secure Boot defend against different attackers',
+  '/boot/efi/EFI/ubuntu/shimx64.efi': () => 'PE32+ executable (EFI application) x86-64, for MS Windows' +
+    '\n# signed by Microsoft, and it carries the distro’s own key',
+  '/boot/efi/EFI/ubuntu/grubx64.efi': () => 'PE32+ executable (EFI application) x86-64, for MS Windows',
+  '/lib/systemd/systemd': () => 'ELF 64-bit LSB pie executable, x86-64, dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2' +
+    '\n# PID 1 — and nothing anywhere verifies it',
+  '/sbin/init': () => 'symbolic link to /lib/systemd/systemd',
+  '/etc/fstab': () => 'ASCII text' +
+    '\n# never read by the kernel; a generator turns each line into a .mount unit at boot',
+  '/etc/shadow': () => 'ASCII text' +
+    '\n# the last verification in the boot — everything above this was trusted',
+  '/dev/nvme0n1p3': P => P.root === 'luks'
+    ? 'block special (512-byte sectors), LUKS2 magic "LUKS\\xba\\xbe" at offset 0'
+    : 'block special (512-byte sectors), ext4 superblock at byte offset 1024',
+};
+
+CMDS.file = (args, rest) => {
+  const P = S.B.profile;
+  const p = (rest || '').trim().replace(/\s+/g, '');
+  if (!p) { out('usage: file <path>   — try /boot/vmlinuz-$(uname -r), /sbin/init, /etc/fstab', 'c-err'); return; }
+  const hit = FILE_ANSWERS[p];
+  if (hit) { for (const line of String(hit(P)).split('\n'))
+    out(esc(p) + ': ' + (line.startsWith('#') ? '<span class="c-dim">' + esc(line) + '</span>' : esc(line)));
+    return; }
+  // fall back to the chain: any artifact whose source path contains this
+  const r = S.B.loads.find(x => x.loc && x.loc.includes(p));
+  if (r) { out(esc(p) + ': ' + esc(r.fmt) + (r.size ? ' (' + human(r.size) + ')' : ''));
+    out('<span class="c-dim"># from ' + esc((DEVICES[r.dev] || { n: r.dev }).n) + ', loaded by ' + esc(r.by) +
+        ' at ' + (r.t0 / 1000).toFixed(3) + 's — verified: ' + esc(r.verify) + '</span>', 'c-dim');
+    return; }
+  out('file: ' + esc(p) + ': No such file or directory', 'c-err');
+  out('<span class="c-dim"># known here: ' + Object.keys(FILE_ANSWERS).slice(0, 6).join(', ') + ' …</span>', 'c-dim');
 };
 
 CMDS.cryptsetup = (args, rest) => {

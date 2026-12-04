@@ -69,11 +69,75 @@ const ok = (c, l, x) => { if (c) { pass++; console.log('  ok   ' + l); }
   ok(await page.textContent('#inspbody').then(s => s.includes('not started')), 'inspector follows the playhead back');
 
   console.log('\u001b[1mviews\u001b[0m');
-  for (const v of ['memory', 'units', 'procs']) {
+  for (const v of ['chain', 'memory', 'units', 'procs']) {
     await page.click('#tabs button[data-v="' + v + '"]');
     ok(await page.locator('#v-' + v).evaluate(e => getComputedStyle(e).display !== 'none'), v + ' tab shows');
   }
   await page.click('#tabs button[data-v="timeline"]');
+
+  console.log('\u001b[1mload chain\u001b[0m');
+  await page.click('#tabs button[data-v="chain"]');
+  await page.waitForTimeout(150);
+  ok(await page.locator('#v-chain').isVisible(), 'the chain tab lays out');
+  const nrows = await page.locator('#chainwrap .crow').count();
+  ok(nrows === await page.evaluate(() => S.B.loads.length), 'every artifact is a row', nrows);
+  ok(await page.locator('#devrail .dcard').count() ===
+     await page.evaluate(() => new Set(S.B.loads.map(r => r.dev)).size), 'one card per medium read');
+  const laid = await page.evaluate(() =>
+    [...document.querySelectorAll('#chainwrap .crow')].filter(r => r.getBoundingClientRect().height > 14).length);
+  ok(laid === nrows, 'every row has real height', laid + '/' + nrows);
+  const rw = await page.evaluate(() => {
+    const r = [...document.querySelectorAll('#chainwrap .crow')][6].getBoundingClientRect();
+    return { w: Math.round(r.width), h: Math.round(r.height) };
+  });
+  ok(rw.w > 600 && rw.h > 20, 'a row spans the table', JSON.stringify(rw));
+  ok(await page.locator('#chainwrap .chead').isVisible(), 'the column headings are visible');
+  const collide = await page.evaluate(() => {
+    const xs = [...document.querySelectorAll('#chainwrap .crow')][6].children;
+    const b = [...xs].map(c => { const r = c.getBoundingClientRect(); return [r.left, r.right]; });
+    return b.some((x, i) => i && x[0] < b[i - 1][1] - 1);
+  });
+  ok(!collide, 'the five columns never overlap');
+  await page.evaluate(() => seek(0));
+  ok(await page.locator('#chainwrap .crow.done').count() === 0, 'nothing is loaded at t=0');
+  await page.evaluate(() => seek(S.B.total));
+  ok(await page.locator('#chainwrap .crow.done').count() === nrows, 'everything is loaded at the end',
+    await page.locator('#chainwrap .crow.done').count() + '/' + nrows);
+  await page.click('#devrail .dcard[data-dev="boot"]');
+  ok(await page.evaluate(() => S.chainDev) === 'boot', 'a medium can be isolated');
+  ok(await page.locator('#chainwrap .crow.mute').count() > 0, 'everything else dims',
+    await page.locator('#chainwrap .crow.mute').count());
+  await page.click('#devrail .dcard[data-dev="boot"]');
+  ok(await page.locator('#chainwrap .crow.mute').count() === 0, 'and the filter clears');
+  await page.locator('#chainwrap .crow').nth(9).click();
+  const ci = await page.textContent('#inspbody');
+  ok(ci.includes('comes from') && ci.includes('Loaded by'), 'the inspector explains provenance');
+  const flow = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('#inspbody .fbox')];
+    if (b.length !== 2) return null;
+    const [x, y] = b.map(e => e.getBoundingClientRect());
+    return { side: y.left > x.left + 40, tall: x.height > 30 };
+  });
+  ok(flow && flow.side && flow.tall, 'the from → to boxes sit side by side', JSON.stringify(flow));
+  ok(await page.evaluate(() => {
+    const el = document.querySelector('#chainwrap .crow.sel');
+    if (!el) return false;
+    const r = el.getBoundingClientRect(), w = document.querySelector('#chainwrap').getBoundingClientRect();
+    return r.top >= w.top - 2 && r.bottom <= w.bottom + 2;
+  }), 'the selected row is scrolled into view');
+  await page.evaluate(() => { endTour(); S.key = 'secureboot'; $('#profile').value = 'secureboot'; rebuild(); seek(S.B.total); });
+  ok(await page.locator('#chainwrap .crow .cby .vyes').count() >= 3,
+    'Secure Boot puts green verdicts in the table', await page.locator('#chainwrap .crow .cby .vyes').count());
+  await page.evaluate(() => { S.key = 'uefi'; $('#profile').value = 'uefi'; rebuild(); seek(S.B.total); });
+  for (const w of [1600, 1024, 820]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.waitForTimeout(120);
+    ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth + 2), 'chain fits ' + w + 'px');
+    ok(await page.evaluate(() => [...document.querySelectorAll('#chainwrap .crow')]
+      .every(r => r.getBoundingClientRect().height > 14)), 'rows stay legible at ' + w + 'px');
+  }
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.waitForTimeout(100);
 
   console.log('\u001b[1mterminal\u001b[0m');
   await page.evaluate(() => seek(S.B.total));
@@ -191,6 +255,15 @@ const ok = (c, l, x) => { if (c) { pass++; console.log('  ok   ' + l); }
   await shot('07-secureboot.png', () => { endTour(); seek(2100); select({ kind: 'event', id: (S.B.events.find(x => /verify shim/.test(x.name)) || {}).id }); });
   await page.selectOption('#profile', 'panic'); await page.waitForTimeout(200);
   await shot('08-panic.png', () => { seek(S.B.total); });
+  await page.selectOption('#profile', 'secureboot'); await page.waitForTimeout(200);
+  await page.click('#tabs button[data-v="chain"]');
+  await shot('09-chain.png', () => {
+    seek(S.B.total);
+    const r = S.B.loads.find(x => /verify shim/.test(x.evName));
+    select({ kind: 'load', id: r.id });
+  });
+  await page.click('#tabs button[data-v="timeline"]');
+  await page.selectOption('#profile', 'uefi'); await page.waitForTimeout(150);
   console.log('  wrote shots to ' + SHOTS);
 
   await browser.close();

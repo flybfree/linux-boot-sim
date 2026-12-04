@@ -6,6 +6,7 @@
 const S = {
   key: 'uefi', B: null, t: 0, playing: false, speed: 1, zoom: 0, viewEnd: 1, axisFull: 1,
   sel: null, selKey: null, view: 'timeline', logs: [], shown: -1, filtKey: null,
+  chainDev: null,
   filt: { fw: 1, grub: 1, kern: 1, init: 1, sys: 1, usr: 1 },
   scen: null, step: -1,
 };
@@ -20,7 +21,7 @@ const hex = n => '0x' + n.toString(16).toUpperCase().padStart(8, '0');
    -------------------------------------------------------------------------- */
 function rebuild(keepSel) {
   S.B = buildBoot(S.key);
-  S.t = 0; S.shown = -1;
+  S.t = 0; S.shown = -1; S.chainDev = null;
   if (!keepSel) { S.sel = null; S.selKey = null; }
   // flatten the log stream: absolute time, source, text, class, owning event
   S.logs = [];
@@ -31,7 +32,7 @@ function rebuild(keepSel) {
   // default axis: the boot proper, unless nothing is stalling
   S.zoom = 0; applyZoom();
   $$('#zoom button').forEach(x => x.classList.toggle('on', x.dataset.z === '0'));
-  buildPhaseChips(); buildScrub(); buildTimeline(); buildMemory(); buildUnits(); buildProcs();
+  buildPhaseChips(); buildScrub(); buildTimeline(); buildChainView(); buildMemory(); buildUnits(); buildProcs();
   paint(); renderInspector();
 }
 
@@ -199,6 +200,83 @@ function niceStep(x) {
   const p = Math.pow(10, Math.floor(Math.log10(Math.max(1, x))));
   for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= x) return m * p;
   return 10 * p;
+}
+
+/* --------------------------------------------------------------------------
+   Load chain — the provenance view: what came from where, who carried it,
+   and what checked it on the way in. A projection of S.B.loads.
+   -------------------------------------------------------------------------- */
+const UNVERIFIED = /^(nothing|—|already)/i;
+
+function buildChainView() {
+  const wrap = $('#chainwrap'), rail = $('#devrail');
+  if (!wrap) return;
+  wrap.innerHTML = ''; rail.innerHTML = '';
+  const rows = S.B.loads;
+
+  const head = document.createElement('span');
+  head.className = 'dhead'; head.textContent = 'media';
+  rail.appendChild(head);
+  if (!rows.length) {
+    wrap.innerHTML = '<div class="empty">Nothing was loaded: this machine panicked before any artifact moved.</div>';
+    return;
+  }
+
+  /* The media rail is derived from the rows, so a BIOS profile never offers
+     an ESP to filter by and a LUKS profile always offers the container. */
+  for (const d of [...new Set(rows.map(r => r.dev))]) {
+    const D = DEVICES[d], mine = rows.filter(r => r.dev === d);
+    const bytes = mine.reduce((s, r) => s + (r.size || 0), 0);
+    const c = document.createElement('button');
+    c.className = 'dcard' + (S.chainDev === d ? ' on' : ''); c.dataset.dev = d;
+    c.innerHTML = '<i style="background:' + D.c + '"></i><b>' + esc(D.n) + '</b>' +
+      '<em>' + mine.length + (bytes ? ' · ' + human(bytes) : '') + '</em>';
+    c.title = D.sub;
+    c.onclick = () => { S.chainDev = S.chainDev === d ? null : d; buildChainView(); paint(); };
+    rail.appendChild(c);
+  }
+  const bytes = rows.reduce((s, r) => s + (r.size || 0), 0);
+  const checked = rows.filter(r => !UNVERIFIED.test(r.verify || 'nothing')).length;
+  const sum = document.createElement('span');
+  sum.className = 'dsum';
+  sum.innerHTML = '<b>' + rows.length + '</b> artifacts from <b>' +
+    new Set(rows.map(r => r.dev)).size + '</b> media · <b>' + human(bytes) +
+    '</b> read · <b style="color:' + (checked ? 'var(--ok)' : 'var(--err)') + '">' +
+    checked + '</b> verified';
+  rail.appendChild(sum);
+
+  const cols = document.createElement('div');
+  cols.className = 'chead';
+  cols.innerHTML = '<span>t</span><span>comes from</span><span>artifact</span>' +
+    '<span>lands at</span><span>loaded by · verified</span>';
+  wrap.appendChild(cols);
+
+  let lastPhase = null;
+  for (const r of rows) {
+    const ph = PHASES.find(x => x.id === r.phase);
+    if (ph && r.phase !== lastPhase) {
+      lastPhase = r.phase;
+      const d = document.createElement('div');
+      d.className = 'cphase'; d.style.setProperty('--c', ph.c);
+      d.innerHTML = '<b>' + ph.n + '</b><span>' + esc(ph.sub) + '</span>';
+      wrap.appendChild(d);
+    }
+    const D = DEVICES[r.dev] || { n: r.dev, c: 'var(--dim)' };
+    const row = document.createElement('div');
+    row.className = 'crow' + (S.chainDev && r.dev !== S.chainDev ? ' mute' : '');
+    row.dataset.id = r.id;
+    row.innerHTML =
+      '<span class="ct">' + (r.t0 / 1000).toFixed(3) + '</span>' +
+      '<span class="csrc"><b><i style="background:' + D.c + '"></i>' + esc(D.n) + '</b>' +
+        '<em>' + esc(r.loc) + '</em></span>' +
+      '<span class="cart"><b>' + esc(r.art) + '</b><em>' + esc(r.fmt) +
+        (r.size ? ' · ' + human(r.size) : '') + '</em></span>' +
+      '<span class="cdst"><b>' + esc(r.dst) + '</b></span>' +
+      '<span class="cby"><b>' + esc(r.by) + '</b><em class="' +
+        (UNVERIFIED.test(r.verify || 'nothing') ? 'vno' : 'vyes') + '">' + esc(r.verify) + '</em></span>';
+    row.onclick = () => { select({ kind: 'load', id: r.id }); seek(r.t0); };
+    wrap.appendChild(row);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -389,6 +467,7 @@ function selState() {
   if (k === 'unit') { const u = S.B.units.find(x => x.id === id && !x.dup); return u ? 'u' + live(u.t, u.t + u.dur) : ''; }
   if (k === 'mem') { const r = S.B.mem.find(x => x.from + '-' + x.label === id); return r ? 'm' + (t >= r.since && t < r.until ? 1 : 0) : ''; }
   if (k === 'proc') { const p = S.B.procs.find(x => x.pid == id); return p ? 'p' + (p.born <= t ? 1 : 0) : ''; }
+  if (k === 'load') { const r = S.B.loads.find(x => x.id === id); return r ? 'l' + live(r.t0, r.t0 + r.dur) : ''; }
   return 'x';
 }
 
@@ -444,6 +523,13 @@ function paint() {
   }
   const pe = $('#procempty');
   if (pe) pe.style.display = B.procs.some(p => p.born <= t) ? 'none' : '';
+  for (const el of $$('#chainwrap .crow')) {
+    const r = B.loads.find(x => x.id === el.dataset.id);
+    if (!r) continue;
+    el.classList.toggle('done', t >= r.t0 + r.dur);
+    el.classList.toggle('live', t >= r.t0 && t < r.t0 + r.dur);
+    el.classList.toggle('sel', !!S.sel && S.sel.kind === 'load' && S.sel.id === r.id);
+  }
   for (const c of $$('#phasechips .pchip')) {
     const id = c.dataset.phase;
     const cur = B.phaseStart[id] !== undefined && t >= B.phaseStart[id] && t <= B.phaseEnd[id];

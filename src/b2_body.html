@@ -35,6 +35,7 @@
   <section class="pane">
     <div id="tabs">
       <button data-v="timeline" class="on">Timeline</button>
+      <button data-v="chain">Load chain</button>
       <button data-v="memory">Memory map</button>
       <button data-v="units">Unit graph</button>
       <button data-v="procs">Processes</button>
@@ -47,6 +48,14 @@
           <div id="ruler"><div class="sp"></div><div class="track"></div></div>
           <div id="phases"><div class="sp"></div><div class="track"></div></div>
           <div id="tlinner"></div>
+        </div>
+      </div>
+
+      <!-- load chain -->
+      <div class="view" id="v-chain">
+        <div id="chainbox">
+          <div id="devrail"></div>
+          <div id="chainwrap"></div>
         </div>
       </div>
 

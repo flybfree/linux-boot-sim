@@ -11,5 +11,5 @@ SRC=${SRC:-$(CDPATH= cd -- ../src && pwd)}
 [ -d "$SRC" ] || { echo "no such src: $SRC (set SRC=)" >&2; exit 1; }
 
 cat "$SRC/b3_data_fw.js" "$SRC/b4_data_kernel.js" "$SRC/b5_data_user.js" \
-    "$SRC/b6_data_profiles.js" logic.js > .logic-run.js
+    "$SRC/b6_data_profiles.js" "$SRC/b6b_data_chain.js" logic.js > .logic-run.js
 node .logic-run.js

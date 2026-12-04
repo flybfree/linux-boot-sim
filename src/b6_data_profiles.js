@@ -306,5 +306,6 @@ function buildBoot(key) {
     kernelEpoch: blEnd,   // where the kernel's own clock restarts at zero
   };
   return { profile: P, events: seq, total, phaseStart, phaseEnd, times, T,
-           mem: memRegions(P, T), units: unitGraph(P, tSd), procs: procTree(P, T) };
+           mem: memRegions(P, T), units: unitGraph(P, tSd), procs: procTree(P, T),
+           loads: buildChain(P, seq) };
 }

@@ -220,6 +220,130 @@ console.log('\n\u001b[1mderived views\u001b[0m');
     }
   }
 }
+/* ==========================================================================
+   The load chain. Every row is a claim about provenance — this came out of
+   that chip, that partition, that path, and this actor carried it. The rows
+   are attached to events by name, so the interesting failures are the silent
+   ones: a row whose event does not exist, a loader that was never itself
+   loaded, a phase nobody read anything in.
+   ========================================================================== */
+console.log('\n\u001b[1mload chain\u001b[0m');
+{
+  // descriptors that match no event in any profile are dead weight
+  const seen = new Set();
+  for (const key of Object.keys(PROFILES))
+    for (const e of buildBoot(key).events) seen.add(e.name);
+  const dead = [...new Set(LOADS.map(L => L.ev))].filter(n => !seen.has(n));
+  ok(dead.length === 0, 'every LOADS descriptor matches a real event somewhere', dead.slice(0, 4).join('; '));
+
+  const memLabels = new Set();
+  for (const key of Object.keys(PROFILES))
+    for (const m of buildBoot(key).mem) memLabels.add(m.label);
+  const badMem = [...new Set(LOADS.map(L => L.mem).filter(m => typeof m === 'string'))]
+    .filter(l => !memLabels.has(l));
+  ok(badMem.length === 0, 'every named memory region exists in some profile', badMem.slice(0, 4).join('; '));
+
+  for (const d of Object.keys(DEVICES))
+    ok(/^(#[0-9a-f]{6})$/.test(DEVICES[d].c) && DEVICES[d].n && DEVICES[d].sub,
+       'device ' + d + ' is fully described');
+
+  // the descriptors themselves are teaching text, not placeholders
+  for (const L of LOADS) {
+    const n = typeof L.note === 'function' ? L.note(PROFILES.uefi) : L.note;
+    ok(typeof n === 'string' && n.length > 90, 'note for “' + L.ev + '” says something', n && n.length);
+    ok(typeof L.cmd === 'string' && L.cmd.length > 4, '“' + L.ev + '” has a command to prove it');
+  }
+
+  for (const key of Object.keys(PROFILES)) {
+    const B = buildBoot(key), P = PROFILES[key];
+    const tag = k => key + ': ' + k;
+    const C = B.loads;
+
+    ok(C.length >= 15, tag('the chain has substance'), C.length);
+    ok(C.every(r => DEVICES[r.dev]), tag('every row names a real piece of media'),
+      C.filter(r => !DEVICES[r.dev]).map(r => r.dev).slice(0, 3).join(', '));
+    ok(C.every(r => r.by && r.art && r.loc && r.dst && r.fmt && r.verify),
+      tag('every row has source, artifact, destination, loader and verdict'));
+    ok(C.every(r => typeof r.size === 'number' && r.size >= 0 && isFinite(r.size)),
+      tag('every row has a plausible size'));
+    ok(C.every(r => r.mem === null || B.mem.some(m => m.label === r.mem)),
+      tag('a row’s memory region exists in this profile'),
+      C.filter(r => r.mem && !B.mem.some(m => m.label === r.mem)).map(r => r.mem).slice(0, 3).join('; '));
+
+    // rows are attached to real events, and inherit their timing exactly
+    const evBad = [];
+    for (const r of C) {
+      const e = B.events.find(x => x.id === r.evId);
+      if (!e) { evBad.push(r.evName + ' missing'); continue; }
+      if (e.t0 !== r.t0) evBad.push(r.evName + ' t0 mismatch');
+      if (r.dur > e.dur + 1) evBad.push(r.evName + ' outlives its event');
+      if (e.phase !== r.phase) evBad.push(r.evName + ' phase mismatch');
+    }
+    ok(evBad.length === 0, tag('rows are anchored to their events'), evBad.slice(0, 3).join('; '));
+
+    const dup = C.map(r => r.evName).filter((n, i, a) => a.indexOf(n) !== i);
+    ok(dup.length === 0, tag('no event carries two rows'), dup.slice(0, 3).join(', '));
+
+    const sorted = C.every((r, i) => !i || C[i - 1].t0 <= r.t0);
+    ok(sorted, tag('the chain reads in time order'));
+
+    // the loadable-actor invariant: whoever performs a load must have been
+    // delivered by an earlier row (or be the CPU at power-on)
+    const have = new Set(SEED_ACTORS), orderBad = [];
+    for (const r of C) {
+      if (!have.has(r.by)) orderBad.push(r.by + ' loads ' + r.art + ' before anything loaded it');
+      if (r.delivers) have.add(r.delivers);
+    }
+    ok(orderBad.length === 0, tag('every loader was itself loaded first'), orderBad.slice(0, 2).join('; '));
+
+    // no blind spots: any phase this boot reaches must have a row
+    const blind = B.events.map(e => e.phase).filter((p, i, a) => a.indexOf(p) === i)
+      .filter(p => !C.some(r => r.phase === p));
+    ok(blind.length === 0, tag('no phase the boot reaches is missing from the chain'), blind.join(', '));
+
+    // provenance must follow the profile, never contradict it
+    const devs = new Set(C.map(r => r.dev));
+    if (P.fw === 'bios') {
+      ok(devs.has('mbr') && devs.has('gap'), tag('legacy reads the MBR and the post-MBR gap'));
+      ok(!devs.has('esp'), tag('legacy never touches the ESP'));
+      ok(C.some(r => /0x7C00/.test(r.dst)), tag('the MBR lands at 0x7C00'));
+    } else {
+      ok(devs.has('esp') && devs.has('nvram'), tag('UEFI reads the ESP and NVRAM'));
+      ok(!devs.has('mbr') && !devs.has('gap'), tag('UEFI never reads the MBR'));
+    }
+    if (P.root === 'luks') ok(devs.has('luks') && devs.has('lvm'), tag('encrypted root reads LUKS then LVM'));
+    else ok(!devs.has('luks'), tag('an unencrypted root reads no LUKS header'));
+    if (P.root === 'nfs') ok(devs.has('net'), tag('a network root reads from the network'));
+    else ok(!devs.has('net'), tag('a local root reads nothing off the network'));
+    if (P.noInitrd) ok(!C.some(r => /initrd|initramfs/i.test(r.art)), tag('no initramfs rows when there is no initramfs'));
+    if (P.sb) ok(C.filter(r => !/^(nothing|—|already)/i.test(r.verify)).length >= 3,
+      tag('Secure Boot puts real verdicts in the chain'));
+    if (P.fail === 'noinit') {
+      ok(C.every(r => r.t0 + r.dur <= B.total + 1), tag('no row outlives the panic'));
+      ok(!C.some(r => /systemd/.test(r.by)), tag('a panic loads no systemd'));
+    } else if (P.fail === 'emergency') {
+      ok(C.some(r => r.by === 'systemd'), tag('PID 1 is loaded even in emergency mode'));
+      ok(!C.some(r => r.by === 'userman'), tag('a boot that stops at emergency loads no desktop'));
+    } else {
+      ok(C.some(r => r.by === 'userman'), tag('the chain reaches the desktop'));
+      ok(C.some(r => /systemd/.test(r.by)), tag('the chain reaches PID 1'));
+    }
+
+    // the chain is a projection: it must agree with the timeline it came from
+    ok(C.every(r => B.events.some(e => e.id === r.evId)), tag('every row is selectable on the timeline'));
+    ok(JSON.stringify(buildBoot(key).loads) === JSON.stringify(C), tag('the chain is deterministic'));
+  }
+
+  // the chain must be able to answer the question it exists for
+  const C = buildBoot('uefi').loads;
+  ok(C[0].by === 'cpu' && /reset vector/.test(C[0].loc), 'the chain starts at the reset vector');
+  ok(C.some(r => r.by === 'grub' && /vmlinuz/.test(r.loc)), 'GRUB loads the kernel from /boot');
+  ok(C.some(r => r.by === 'kernel' && /initramfs/.test(r.loc)), 'the kernel unpacks the initramfs from RAM');
+  ok(C.some(r => /switch_root/.test(r.evName)), 'the chain includes switch_root');
+  ok(C.filter(r => /^(nothing|—|already)/i.test(r.verify)).length > C.length / 2,
+     'most of the boot is unverified — the honest answer');
+}
+
 function hex2(n) { return '0x' + n.toString(16); }
 
 console.log('\n' + (failn ? '\u001b[31m' : '\u001b[32m') + `${pass} passed, ${failn} failed\u001b[0m`);
