@@ -246,3 +246,7 @@ ordering, bucket arithmetic, unit-graph dangling dependencies, process-tree
 parentage, log-stream monotonicity, that every load-chain row is anchored to a
 real event and every loader was itself loaded first, and that `buildBoot` is
 deterministic — for every profile.
+
+## License
+
+The [MITNC-1.0 (MIT + NO CLAUDE)](LICENSE) license (`LicenseRef-MITNC-1.0`) applies only to original copyrightable material that flybfree owns or has authority to license. Third-party material, public-domain material, existing third-party license terms, attribution notices, and previously granted rights remain unaffected.
